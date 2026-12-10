@@ -18,8 +18,7 @@ import
   ./primitives,
   ./engine_api_types,
   ./eth_api_types,
-  ./eth_json_marshal,
-  ./execution_types
+  ./eth_json_marshal
 
 import eth/common/eth_types_json_serialization
 
@@ -49,19 +48,23 @@ EthJson.automaticSerialization(array, true)
 SyncObject.useDefaultSerializationIn EthJson
 Withdrawal.useDefaultSerializationIn EthJson
 AccessPair.useDefaultSerializationIn EthJson
-AccessListResult.useDefaultSerializationIn EthJson
+AccessListResult.useDefaultReaderIn EthJson
 LogObject.useDefaultSerializationIn EthJson
 StorageProof.useDefaultSerializationIn EthJson
 ProofResponse.useDefaultSerializationIn EthJson
 FilterOptions.useDefaultSerializationIn EthJson
 TransactionArgs.useDefaultReaderIn EthJson
-FeeHistoryResult.useDefaultSerializationIn EthJson
+FeeHistoryResult.useDefaultReaderIn EthJson
 Authorization.useDefaultSerializationIn EthJson
 
 BlockHeader.useDefaultSerializationIn EthJson
-BlockObject.useDefaultSerializationIn EthJson
+BlockObject.useDefaultReaderIn EthJson
+TransactionFrame.useDefaultSerializationIn EthJson
+FrameSignature.useDefaultSerializationIn EthJson
 TransactionObject.useDefaultReaderIn EthJson
-ReceiptObject.useDefaultSerializationIn EthJson
+Log.useDefaultSerializationIn EthJson
+FrameReceipt.useDefaultSerializationIn EthJson
+ReceiptObject.useDefaultReaderIn EthJson
 BlobScheduleObject.useDefaultSerializationIn EthJson
 ConfigObject.useDefaultSerializationIn EthJson
 EthConfigObject.useDefaultSerializationIn EthJson
@@ -87,10 +90,13 @@ PayloadAttributesV1.useDefaultSerializationIn EthJson
 PayloadAttributesV2.useDefaultSerializationIn EthJson
 PayloadAttributesV3.useDefaultSerializationIn EthJson
 PayloadAttributesV4.useDefaultSerializationIn EthJson
+PayloadAttributesV5.useDefaultSerializationIn EthJson
 PayloadAttributesV1OrV2.useDefaultSerializationIn EthJson
-PayloadStatusV1.useDefaultSerializationIn EthJson
+PayloadStatusV1.useDefaultReaderIn EthJson
+PayloadStatusV2.useDefaultSerializationIn EthJson
 ForkchoiceStateV1.useDefaultSerializationIn EthJson
 ForkchoiceUpdatedResponseV1.useDefaultSerializationIn EthJson
+ForkchoiceUpdatedResponseV2.useDefaultSerializationIn EthJson
 GetPayloadV2Response.useDefaultSerializationIn EthJson
 GetPayloadV2ResponseExact.useDefaultSerializationIn EthJson
 GetPayloadV3Response.useDefaultSerializationIn EthJson
@@ -98,14 +104,6 @@ GetPayloadV4Response.useDefaultSerializationIn EthJson
 GetPayloadV5Response.useDefaultSerializationIn EthJson
 GetPayloadV6Response.useDefaultSerializationIn EthJson
 ClientVersionV1.useDefaultSerializationIn EthJson
-
-#------------------------------------------------------------------------------
-# execution_types
-#------------------------------------------------------------------------------
-
-ExecutionPayload.useDefaultSerializationIn EthJson
-PayloadAttributes.useDefaultSerializationIn EthJson
-GetPayloadResponse.useDefaultSerializationIn EthJson
 
 #------------------------------------------------------------------------------
 # Private helpers
@@ -219,7 +217,7 @@ proc writeHexValue(w: var JsonWriter, v: openArray[byte])
 # Well, both rpc and chronicles share the same encoding of these types
 #------------------------------------------------------------------------------
 
-type CommonJsonFlavors = EthJson | DefaultFlavor
+type CommonJsonFlavors = EthJson | Json
 
 proc writeValue*[F: CommonJsonFlavors](w: var JsonWriter[F], v: DynamicBytes)
       {.gcsafe, raises: [IOError].} =
@@ -388,6 +386,20 @@ proc readValue*(r: var JsonReader[EthJson], val: var seq[byte])
       # skip empty hex
       val = hexToSeqByte(hexStr)
 
+proc writeValue*(w: var JsonWriter[EthJson], v: PayloadStatusV1)
+      {.gcsafe, raises: [IOError].} =
+  # The `witness` field is only ever set by the engine_newPayloadWithWitness*
+  # methods. It must be omitted (not written as `null`) everywhere else.
+  mixin writeValue
+  w.beginObject()
+  for k, val in fieldPairs(v):
+    when k == "witness":
+      if v.witness.isSome:
+        w.writeMember(k, val)
+    else:
+      w.writeMember(k, val)
+  w.endObject()
+
 proc readValue*(r: var JsonReader[EthJson], val: var RtBlockIdentifier)
        {.gcsafe, raises: [IOError, SerializationError].} =
   case r.tokKind
@@ -444,6 +456,30 @@ proc readValue*(r: var JsonReader[EthJson], val: var TxOrHash)
   else:
     val = TxOrHash(kind: tohTx, tx: r.readValue(TransactionObject))
 
+template writeOptMember(w: var JsonWriter[EthJson], name: string, v: Opt) =
+  if v.isSome:
+    w.writeMember(name, v.get)
+
+template writeMembersOmitUnset(
+    w: var JsonWriter[EthJson], v: object, nullKeys: static openArray[string]) =
+  ## Writes every field; an unset `Opt` field is omitted unless its name is in
+  ## `nullKeys`, in which case it is written as `null`.
+  for k, val in fieldPairs(v):
+    when val is Opt:
+      when k in nullKeys:
+        w.writeMember(k, val)
+      else:
+        w.writeOptMember(k, val)
+    else:
+      w.writeMember(k, val)
+
+template writeMembersOmitUnset(w: var JsonWriter[EthJson], v: object) =
+  for k, val in fieldPairs(v):
+    when val is Opt:
+      w.writeOptMember(k, val)
+    else:
+      w.writeMember(k, val)
+
 proc writeValue*(w: var JsonWriter[EthJson], v: TransactionObject)
       {.gcsafe, raises: [IOError].} =
   mixin writeValue
@@ -458,7 +494,7 @@ proc writeValue*(w: var JsonWriter[EthJson], v: TransactionObject)
   w.writeMember("blockHash", v.blockHash)
   w.writeMember("blockNumber", v.blockNumber)
   w.writeMember("blockTimestamp", v.blockTimestamp)
-  w.writeMember("chainId", v.chainId)
+  w.writeOptMember("chainId", v.chainId)
   w.writeMember("from", v.`from`)
   w.writeMember("transactionIndex", v.transactionIndex)
   w.writeMember("type", v.`type`)
@@ -467,7 +503,7 @@ proc writeValue*(w: var JsonWriter[EthJson], v: TransactionObject)
   let txType = if v.`type`.isSome: v.`type`.value.uint64
                else: 0'u64
 
-  if txType >= 0:
+  if txType >= 0 and txType != 6:
     w.writeMember("nonce", v.nonce)
     w.writeMember("gasPrice", v.gasPrice)
     w.writeMember("gas", v.gas)
@@ -477,23 +513,29 @@ proc writeValue*(w: var JsonWriter[EthJson], v: TransactionObject)
 
   if txType >= 1:
     # These fields are transferred to next tx type
-    w.writeMember("accessList", v.accessList)
+    w.writeOptMember("accessList", v.accessList)
 
   if txType >= 2:
     # These fields are transferred to next tx type
-    w.writeMember("maxPriorityFeePerGas", v.maxPriorityFeePerGas)
-    w.writeMember("maxFeePerGas", v.maxFeePerGas)
+    w.writeOptMember("maxPriorityFeePerGas", v.maxPriorityFeePerGas)
+    w.writeOptMember("maxFeePerGas", v.maxFeePerGas)
 
-  if txType == 3:
+  if txType == 3 or txType == 6:
     # These fields are not transferred to next tx type
-    w.writeMember("maxFeePerBlobGas", v.maxFeePerBlobGas)
-    w.writeMember("blobVersionedHashes", v.blobVersionedHashes)
+    w.writeOptMember("maxFeePerBlobGas", v.maxFeePerBlobGas)
+    w.writeOptMember("blobVersionedHashes", v.blobVersionedHashes)
 
   if txType == 4:
     # These fields are not transferred to next tx type
-    w.writeMember("authorizationList", v.authorizationList)
+    w.writeOptMember("authorizationList", v.authorizationList)
 
-  w.writeMember("yParity", v.yParity)
+  if txType == 6:
+    w.writeMember("nonce", v.nonce)
+    w.writeOptMember("frames", v.frames)
+    w.writeOptMember("signatures", v.signatures)
+    w.writeOptMember("nonceKeys", v.nonceKeys)
+
+  w.writeOptMember("yParity", v.yParity)
   w.writeMember("v", v.v)
   w.writeMember("r", v.r)
   w.writeMember("s", v.s)
@@ -505,6 +547,47 @@ proc writeValue*(w: var JsonWriter[EthJson], v: TxOrHash)
   case v.kind
   of tohHash: w.writeValue(v.hash)
   of tohTx: w.writeValue(v.tx)
+
+proc writeValue*(w: var JsonWriter[EthJson], v: BlockObject)
+      {.gcsafe, raises: [IOError].} =
+  mixin writeValue
+
+  if v.isNil:
+    w.streamElement(s):
+      s.write "null"
+    return
+
+  # `nonce` is required by the schema; go-ethereum writes null for a pending block.
+  w.beginObject()
+  w.writeMembersOmitUnset(v[], ["nonce"])
+  w.endObject()
+
+proc writeValue*(w: var JsonWriter[EthJson], v: ReceiptObject)
+      {.gcsafe, raises: [IOError].} =
+  mixin writeValue
+
+  if v.isNil:
+    w.streamElement(s):
+      s.write "null"
+    return
+
+  w.beginObject()
+  w.writeMembersOmitUnset(v[], ["to", "contractAddress"])
+  w.endObject()
+
+proc writeValue*(w: var JsonWriter[EthJson], v: AccessListResult)
+      {.gcsafe, raises: [IOError].} =
+  mixin writeValue
+  w.beginObject()
+  w.writeMembersOmitUnset(v)
+  w.endObject()
+
+proc writeValue*(w: var JsonWriter[EthJson], v: FeeHistoryResult)
+      {.gcsafe, raises: [IOError].} =
+  mixin writeValue
+  w.beginObject()
+  w.writeMembersOmitUnset(v)
+  w.endObject()
 
 proc readValue*[T](r: var JsonReader[EthJson], val: var SingleOrList[T])
        {.gcsafe, raises: [IOError, SerializationError].} =

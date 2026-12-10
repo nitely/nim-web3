@@ -1,5 +1,5 @@
 # nim-web3
-# Copyright (c) 2023-2024 Status Research & Development GmbH
+# Copyright (c) 2023-2026 Status Research & Development GmbH
 # Licensed under either of
 #  * Apache License, version 2.0, ([LICENSE-APACHE](LICENSE-APACHE))
 #  * MIT license ([LICENSE-MIT](LICENSE-MIT))
@@ -7,7 +7,7 @@
 # This file may not be copied, modified, or distributed except according to
 # those terms.
 
-{.push raises: [].}
+{.push raises: [], gcsafe.}
 
 import
   std/[hashes as std_hashes, typetraits],
@@ -39,6 +39,8 @@ type
     minLen: static[int] = 0,
     maxLen: static[int] = high(int)] = distinct seq[byte]
 
+  DynBytes* = DynamicBytes[0]
+
   Quantity* = distinct uint64
     # Quantity is use in lieu of an ordinary `uint64` to avoid the default
     # format that comes with json_serialization
@@ -49,8 +51,14 @@ type
 
   Blob* = FixedBytes[FIELD_ELEMENTS_PER_BLOB * 32]
 
-template `==`*[minLen, maxLen](a, b: DynamicBytes[minLen, maxLen]): bool =
+template `==`*[minLenA, maxLenA, minLenB, maxLenB](
+    a: DynamicBytes[minLenA, maxLenA],
+    b: DynamicBytes[minLenB, maxLenB]): bool =
   distinctBase(a) == distinctBase(b)
+
+template `&`*[minLen, maxLen](
+    a: seq[byte], b: DynamicBytes[minLen, maxLen]): seq[byte] =
+  a & distinctBase(b)
 
 template ethQuantity(typ: type) {.dirty.} =
   func `+`*(a: typ, b: distinctBase(typ)): typ {.borrow.}
@@ -87,7 +95,7 @@ func fromHex*[minLen, maxLen](T: type DynamicBytes[minLen, maxLen], hexStr: stri
   T hexToSeqByte(hexStr)
 
 func toArray*[N](data: DynamicBytes[N, N]): array[N, byte] =
-  copyMem(addr result[0], unsafeAddr distinctBase(data)[0], N)
+  copyMem(addr result[0], addr distinctBase(data)[0], N)
 
 template data*(v: DynamicBytes): seq[byte] =
   distinctBase v

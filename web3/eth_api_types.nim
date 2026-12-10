@@ -14,13 +14,21 @@ import
   ./primitives
 
 from eth/common/blocks import Withdrawal
-from eth/common/transactions import AccessPair, Authorization
+from eth/common/transactions import
+  AccessPair,
+  Authorization,
+  TransactionFrame,
+  FrameSignature
+from eth/common/receipts import FrameReceipt
 
 export
   primitives,
   AccessPair,
   Authorization,
-  Withdrawal
+  Withdrawal,
+  TransactionFrame,
+  FrameSignature,
+  FrameReceipt
 
 type
   SyncObject* = object
@@ -43,9 +51,9 @@ type
     `from`*: Opt[Address]    # (optional) The address the transaction is sent from.
     to*: Opt[Address]        # The address the transaction is directed to.
     gas*: Opt[Quantity]      # (optional) Integer of the gas provided for the transaction execution. eth_call consumes zero gas, but this parameter may be needed by some executions.
-    gasPrice*: Opt[Quantity] # (optional) Integer of the gasPrice used for each paid gas.
-    maxFeePerGas*: Opt[Quantity]         # (optional) MaxFeePerGas is the maximum fee per gas offered, in wei.
-    maxPriorityFeePerGas*: Opt[Quantity] # (optional) MaxPriorityFeePerGas is the maximum miner tip per gas offered, in wei.
+    gasPrice*: Opt[UInt256]  # (optional) Integer of the gasPrice used for each paid gas.
+    maxFeePerGas*: Opt[UInt256]          # (optional) MaxFeePerGas is the maximum fee per gas offered, in wei.
+    maxPriorityFeePerGas*: Opt[UInt256]  # (optional) MaxPriorityFeePerGas is the maximum miner tip per gas offered, in wei.
     value*: Opt[UInt256]     # (optional) Integer of the value sent with this transaction.
     nonce*: Opt[Quantity]    # (optional) integer of a nonce. This allows to overwrite your own pending transactions that use the same nonce
 
@@ -70,6 +78,11 @@ type
 
     # EIP-7702
     authorizationList*: Opt[seq[Authorization]]
+
+    # EIP-8141
+    frames*: Opt[seq[TransactionFrame]]
+    signatures*: Opt[seq[FrameSignature]]
+    nonceKeys*: Opt[seq[UInt256]]
 
   ## A block header object
   BlockHeader* = ref object
@@ -156,7 +169,7 @@ type
     `from`*: Address                              # address of the sender.
     to*: Opt[Address]                             # address of the receiver. null when its a contract creation transaction.
     value*: UInt256                               # value transferred in Wei.
-    gasPrice*: Quantity                           # gas price provided by the sender in Wei.
+    gasPrice*: UInt256                            # gas price provided by the sender in Wei.
     gas*: Quantity                                # gas provided by the sender.
     input*: seq[byte]                             # the data send along with the transaction.
     v*: Quantity                                  # ECDSA recovery id
@@ -166,11 +179,14 @@ type
     `type`*: Opt[Quantity]                        # EIP-2718, with 0x0 for Legacy
     chainId*: Opt[UInt256]                        # EIP-155
     accessList*: Opt[seq[AccessPair]]             # EIP-2930
-    maxFeePerGas*: Opt[Quantity]                  # EIP-1559
-    maxPriorityFeePerGas*: Opt[Quantity]          # EIP-1559
+    maxFeePerGas*: Opt[UInt256]                   # EIP-1559
+    maxPriorityFeePerGas*: Opt[UInt256]           # EIP-1559
     maxFeePerBlobGas*: Opt[UInt256]               # EIP-4844
     blobVersionedHashes*: Opt[seq[VersionedHash]] # EIP-4844
     authorizationList*: Opt[seq[Authorization]]   # EIP-7702
+    frames*: Opt[seq[TransactionFrame]]           # EIP-8141
+    signatures*: Opt[seq[FrameSignature]]         # EIP-8141
+    nonceKeys*: Opt[seq[UInt256]]                 # EIP-8141
 
   ReceiptObject* = ref object        # A transaction receipt object, or null when no receipt was found:
     transactionHash*: Hash32         # hash of the transaction.
@@ -180,7 +196,7 @@ type
     `from`*: Address                 # address of the sender.
     to*: Opt[Address]                # address of the receiver. null when its a contract creation transaction.
     cumulativeGasUsed*: Quantity     # the total amount of gas used when this transaction was executed in the block.
-    effectiveGasPrice*: Quantity     # The sum of the base fee and tip paid per unit of gas.
+    effectiveGasPrice*: UInt256      # The sum of the base fee and tip paid per unit of gas.
     gasUsed*: Quantity               # the amount of gas used by this specific transaction alone.
     contractAddress*: Opt[Address]   # the contract address created, if the transaction was a contract creation, otherwise null.
     logs*: seq[LogObject]            # list of log objects, which this transaction generated.
@@ -190,6 +206,8 @@ type
     status*: Opt[Quantity]           # either 1 (success) or 0 (failure)
     blobGasUsed*: Opt[Quantity]      # uint64
     blobGasPrice*: Opt[UInt256]      # UInt256
+    payer*: Opt[Address]
+    frameReceipts*: Opt[seq[FrameReceipt]]
 
   SingleOrListKind* = enum
     slkNull
